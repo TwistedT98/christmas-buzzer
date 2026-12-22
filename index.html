@@ -197,7 +197,7 @@ $("entry").onsubmit=e=>{e.preventDefault();if(!box||!st)return;const raw=$("eInp
 const sendBox=()=>net.send({t:box.mode==="bet"?"w":"a",pid,g:box.g,n:box.n,v:box.v});
 
 /* keep in step: resend anything unanswered, measure the clock difference, and reconnect after the phone sleeps */
-setInterval(()=>{if(!net)return;if(joining){ask();if(Date.now()-joining>15000){$("err").textContent=up?"No game found with that code yet. Check the code on the big screen.":"Can't connect. Check your internet connection.";$("joinBtn").disabled=false;$("joinBtn").textContent="Try again"}}},2000);
+setInterval(()=>{if(!net)return;if(joining){ask();if(Date.now()-joining>15000){$("err").textContent=up?"No game found with that code. Check that the big screen still shows this code and says \"Ready for phones\".":"Can't connect. Check your internet connection.";$("joinBtn").disabled=false;$("joinBtn").textContent="Try again"}}},2000);
 setInterval(()=>{if(net&&member&&!document.hidden)net.send({t:"p",pid,c:performance.now()})},3000);
 setInterval(()=>{
   if(!net||!member||!st)return;
