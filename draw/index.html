@@ -41,9 +41,8 @@ canvas{display:block;background:#fffdf7;border-radius:6px}#cv{touch-action:none}
 #tools button[aria-pressed=true]{background:var(--paper);color:var(--ink)}#tools i{display:block;border-radius:50%;background:currentColor}
 #tools button:disabled{opacity:.4}
 .opt{border:0;border-radius:8px;background:var(--paper);color:var(--ink);font:700 23px/1.2 var(--display);padding:20px 14px;width:100%}
-#ballot{overflow:auto;gap:18px}fieldset{border:0;margin:0;padding:0;flex:none}legend{font:700 21px var(--display);padding:0;margin-bottom:8px}
-.pill{display:inline-block;margin:0 6px 8px 0;position:relative;font-weight:400}.pill input{position:absolute;opacity:0;inset:0;margin:0}.pill span{display:block;padding:9px 13px;border-radius:7px;background:var(--night2);box-shadow:inset 0 0 0 2px var(--cord);overflow-wrap:anywhere}
-.pill input:checked+span{background:var(--glow);color:var(--ink);box-shadow:none;font-weight:700}.pill input:focus-visible+span{outline:3px solid var(--paper)}
+#votes{flex:1;min-height:0;overflow:auto;display:grid;gap:10px;align-content:start;padding:4px}#votes .opt{font-size:20px;padding:13px;overflow-wrap:anywhere}#votes small{display:block;font:400 15px var(--body)}#votes [aria-pressed=true]{background:var(--glow)}
+#sub{white-space:pre-line}
 #net{text-align:center;color:var(--glow);font-size:15px;flex:none}#net:empty{display:none}
 @media(max-height:480px) and (orientation:landscape){#lights{display:none}main{width:100%;padding-top:2px}
 #draw{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto auto 1fr;column-gap:16px}#draw .pad{grid-row:1/5;width:calc(var(--vh,100dvh) - 60px)}#draw .go{align-self:end}}
@@ -81,7 +80,7 @@ canvas{display:block;background:#fffdf7;border-radius:6px}#cv{touch-action:none}
     <div class="pad"><canvas id="rv"></canvas></div>
     <button class="go" id="next">Show the next one</button>
   </section>
-  <section class="scr" id="ballot" hidden><div id="votes" style="display:grid;gap:18px"></div><button class="go" id="voted">Send my votes</button></section>
+  <section class="scr" id="ballot" hidden><div class="ask"><p id="vNum"></p><h2 id="vAsk"></h2></div><div id="votes"></div><button class="go alt" id="vBack">Back</button></section>
   <p id="net" role="status"></p>
 </main>
 <script>
@@ -241,7 +240,7 @@ const keep=()=>{if(work)mem.set("work",JSON.stringify({...work,s:pack(work.s)}))
 function newWork(k){
   let w=null;try{w=JSON.parse(mem.get("work"))}catch{}
   work=w&&w.k===k?{...w,s:unpack(w.s)}:{k,n:0,f:false,s:[],text:"",pick:null,votes:{}};
-  task=early&&early.k===k?early:null;early=null;if(task)buzz(60);cleared=null;line=null;$("gIn").value=work.text;$("votes").replaceChildren();
+  task=early&&early.k===k?early:null;early=null;if(task)buzz(60);cleared=null;line=null;$("gIn").value=work.text;$("votes").dataset.k="";
 }
 const inRound=()=>st.pl.find(p=>p[0]===pid)[2];
 function value(){return st.ph==="pick"?work.pick:st.ph==="vote"?work.votes:task?.kind==="guess"?work.text.trim():pack(work.s)}
@@ -259,7 +258,7 @@ function draw(){
   const wait=st.pl.filter(p=>p[2]&&!st.got[p[0]]?.[1]&&p[0]!==pid).map(p=>p[1]);
   if(st.ph==="lobby"){head="You're in!";sub=mine[2]?"The game starts soon. Keep this page open.":"You're sitting this one out. The host can put you back in."}
   else if(st.ph==="reveal"&&st.rv)show="reveal";
-  else if(st.ph==="awards"){const w=(st.aw||[]).filter(a=>a[1].includes(pid)).map(a=>a[0]);head=w.length?`You won ${w.join(" and ")}!`:"Look at the big screen";sub=w.length?"Take a bow.":"The awards are in."}
+  else if(st.ph==="awards"){const w=(st.aw||[]).filter(a=>a[1].includes(pid)).map(a=>a[0]);head=w.length?`You won ${w.join(" and ")}!`:"Look at the big screen";if(!w.length)head="The winners";sub=(st.aw||[]).map(a=>a[2]?`${a[0]}: ${a[2]}`:a[0]).join("\n")}
   else if(!inRound()){head="You're in for the next game";sub="Watch the big screen until this one ends."}
   else if(st.paused){head="Paused";sub="Your work is safe. Hang on a moment."}
   else if(work.f){
@@ -274,12 +273,12 @@ function draw(){
   if(show==="pick"&&$("opts").dataset.k!==st.k){$("opts").dataset.k=st.k;$("opts").replaceChildren(...task.opts.map((w,i)=>{const b=el("button",w,"opt");b.onclick=()=>{work.pick=i;submit(true)};return b}))}
   if(show==="draw")$("word").textContent=task.text;
   if(show==="guess"){const has=!!task.pic;$("gv").hidden=!has;$("noPic").hidden=has}
-  if(show==="ballot"&&!$("votes").children.length)ballot();
+  if(show==="ballot")ballot();
   if(show==="reveal")mirror();
   if(show!==screen){if(screen==="guess")$("gIn").blur();screen=show;scrollTo(0,0)}
   fit();tick();
 }
-$("back").onclick=()=>{if(st.ph==="vote")work.votes={...work.votes};submit(false)};
+$("back").onclick=()=>{work.vi=0;submit(false)};
 
 /* sizes: the picture is always the largest square that fits */
 function fit(){
@@ -321,18 +320,19 @@ $("guess").onsubmit=e=>{e.preventDefault();if(!work.text.trim()){$("gIn").focus(
 /* following the reveal */
 function mirror(){
   const r=st.rv,has=r.kind==="d"&&!r.miss;$("rTop").textContent=r.top;$("rHead").textContent=r.text;
-  $("rv").hidden=!has;const own=r.own===pid;$("next").hidden=!own;$("next").disabled=tapped===r.k;$("next").textContent=r.last?(r.end?(r.seen?"Back to the awards":"On to the votes"):"Next person's story"):"Show the next one";
+  $("rv").hidden=!has;const own=r.own===pid;$("next").hidden=!own;$("next").disabled=tapped===r.k;$("next").textContent=r.last?(r.end?(r.seen?"Back to the winners":"On to the votes"):"Next person's story"):"Show the next one";
 }
 $("next").onclick=()=>{tapped=st.rv.k;net.send({t:"g",pid,k:tapped});draw();setTimeout(()=>{if(st.rv&&st.rv.k===tapped){tapped="";draw()}},2500)};
 
-/* voting */
+/* voting: one question at a time, and a tap answers it */
 function ballot(){
-  const box=$("votes"),people=st.pl.filter(p=>p[2]&&p[0]!==pid);
-  const q=(key,title,list)=>{const f=el("fieldset");f.append(el("legend",title));
-    for(const [v,label] of list){const l=el("label",null,"pill"),i=el("input");i.type="radio";i.name=key;i.value=v;i.checked=work.votes[key]===v;i.onchange=()=>{work.votes[key]=v;keep()};l.append(i,el("span",label));f.append(l)}box.append(f)};
-  st.aws.forEach(([key,title],i)=>q(key,title,i?people:st.books));
+  const n=st.aws.length,i=Math.min(work.vi||0,n-1),[key,title,q]=st.aws[i],box=$("votes"),k=st.k+"."+i+"."+work.votes[key];if(box.dataset.k===k)return;box.dataset.k=k;
+  $("vNum").textContent=n>1?`Vote ${i+1} of ${n}: ${title}`:`Vote for the ${title}`;$("vAsk").textContent=q||title;$("vBack").hidden=!i;box.scrollTop=0;
+  const list=key==="d"?st.books:st.pl.filter(p=>p[2]&&p[0]!==pid);
+  box.replaceChildren(...list.map(([v,label,more])=>{const b=el("button",label,"opt");b.type="button";if(typeof more==="string")b.append(el("small",more));b.setAttribute("aria-pressed",work.votes[key]===v);
+    b.onclick=()=>{work.votes={...work.votes,[key]:v};buzz(30);if(i<n-1){work.vi=i+1;keep();draw()}else submit(true)};return b}));
 }
-$("voted").onclick=()=>submit(true);
+$("vBack").onclick=()=>{work.vi=Math.max(0,(work.vi||0)-1);keep();draw()};
 
 /* clock, resending and reconnecting */
 function tick(){
