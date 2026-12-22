@@ -1,3 +1,5 @@
 # Christmas buzzer
 
 The page that turns a phone into a buzzer for The Last Clue, a Christmas trivia party game. The game itself runs on the host's laptop and shows a code to join.
+
+The `draw` folder holds the phone page for The Last Sketch, a Christmas draw-and-guess party game that works the same way.
