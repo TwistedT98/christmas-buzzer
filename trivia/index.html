@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#1f5fae">
+<title>The Last Clue: Buzzer</title>
+<style>
+:root{--night:#1f5fae;--night2:#184c8d;--cord:#7fabdc;--red:#0f3566;--glow:#fff;--paper:#fff;--ink:#12233a;--mist:#d8e7f8;
+--display:"Segoe UI","Helvetica Neue",Arial,sans-serif;--body:"Segoe UI","Helvetica Neue",Arial,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{background:var(--night);color:var(--paper);font:18px/1.4 var(--body);display:flex;flex-direction:column;min-height:100vh;min-height:100dvh;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+h1,p{margin:0}button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--glow);outline-offset:3px}
+main{flex:1;display:flex;flex-direction:column;padding:16px 20px calc(20px + env(safe-area-inset-bottom));width:min(520px,100%);margin:0 auto}
+#join{justify-content:center;gap:16px}
+h1{font:700 46px/1 var(--display)}
+label{font-weight:700;display:block}
+input{width:100%;margin-top:6px;background:#fff;color:var(--ink);border:1px solid #8eabcc;border-radius:6px;padding:13px 14px;font-size:20px;-webkit-user-select:text;user-select:text}
+#code{text-transform:uppercase;letter-spacing:.2em;font:700 26px var(--display)}
+.go{border:0;border-radius:6px;padding:15px;font-weight:700;font-size:20px;background:var(--red);color:#fff;width:100%}
+.go:disabled{opacity:.5}
+.err{color:#ffd9dd;min-height:1.4em}
+#bar{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font:700 22px var(--display)}
+#bar span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#score{font-size:30px;color:var(--glow);font-variant-numeric:tabular-nums}#score.neg{color:#ffd9dd}
+#say{text-align:center;padding:16px 0;min-height:104px;display:grid;place-content:center}
+#say b{font:700 28px/1.15 var(--display);display:block}
+#say span{color:var(--mist)}
+#hold{flex:1;display:grid;place-items:center;min-height:0}
+#buzz{width:min(78vw,56vh,380px);aspect-ratio:1;border-radius:50%;border:0;position:relative;font:700 clamp(38px,13vw,62px) var(--display);background:#184c8d;color:#8db4e0;box-shadow:inset 0 0 0 10px #3a72b5;touch-action:none}
+#buzz.live{background:#fff;color:#0f3566;box-shadow:inset 0 0 0 10px #7fabdc,0 0 60px #fff5}
+#buzz.live:active{transform:scale(.96)}
+#buzz.sent{background:#b9d5f3;color:var(--ink);box-shadow:inset 0 0 0 10px #fff}
+#buzz.mine{background:#2f8f63;color:#fff;box-shadow:inset 0 0 0 10px #fff}
+#entry{display:flex;flex-direction:column;gap:14px;background:var(--paper);color:var(--ink);padding:20px;border-radius:8px;margin:auto 0}
+#entry :focus-visible{outline-color:var(--red)}
+#net{text-align:center;color:var(--glow);font-size:15px;min-height:1.5em}
+@media(prefers-reduced-motion:no-preference){#buzz.live{animation:p 1s ease-in-out infinite alternate}@keyframes p{to{box-shadow:inset 0 0 0 10px #7fabdc,0 0 90px #fffa}}}
+@media(max-height:480px){#say{min-height:56px;padding:4px}#buzz{width:50vh}}
+</style>
+</head>
+<body>
+<main id="join" hidden>
+  <h1>The Last Clue</h1><p>Your phone is your buzzer.</p>
+  <form id="form" style="display:grid;gap:16px">
+    <label>Game code<input id="code" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+    <label>Your name<input id="name" maxlength="16" autocomplete="off" required></label>
+    <button class="go" id="joinBtn">Join the game</button>
+  </form>
+  <p class="err" id="err" role="status"></p>
+</main>
+<main id="play" hidden>
+  <div id="bar"><span id="me"></span><span id="score"></span></div>
+  <div id="say" role="status"><b id="head"></b><span id="sub"></span></div>
+  <div id="hold"><button id="buzz" type="button">BUZZ</button></div>
+  <form id="entry" novalidate hidden><label><span id="eLabel"></span><input id="eInput" autocomplete="off"></label><button class="go" id="eGo"></button></form>
+  <p id="net" role="status"></p>
+</main>
+<script>
+"use strict";
+/* Phones and the big screen talk through free public message relays. Every message goes through all of them at once,
+   so one being down doesn't matter. Messages are encrypted with a key made from the game code. */
+const RELAYS=["wss://broker.emqx.io:8084/mqtt","wss://broker.hivemq.com:8884/mqtt","wss://test.mosquitto.org:8081/mqtt"];
+async function connectRoom(code,side,onMessage,onStatus){
+  const enc=new TextEncoder(),dec=new TextDecoder(),base=await crypto.subtle.importKey("raw",enc.encode(code),"PBKDF2",false,["deriveBits"]);
+  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:enc.encode("the-last-clue-blue"),iterations:150000},base,384));
+  const key=await crypto.subtle.importKey("raw",bits.slice(0,32),"AES-GCM",false,["encrypt","decrypt"]);
+  const room="lastclue/"+[...bits.slice(32)].map(b=>b.toString(16).padStart(2,"0")).join("");
+  const outTopic=room+(side==="host"?"/h":"/p"),inTopic=room+(side==="host"?"/p":"/h");
+  const seen=new Set(),links=[];let closed=false,lastUp=null;
+  const str=s=>{const b=enc.encode(s);return[b.length>>8,b.length&255,...b]};
+  const packet=(type,body)=>{let n=body.length;const len=[];do{let d=n%128;n=n>>7;len.push(n?d|128:d)}while(n);return new Uint8Array([type,...len,...body])};
+  const status=()=>{const up=links.some(l=>l.ready);if(up!==lastUp){lastUp=up;onStatus(up)}};
+  async function receive(data){
+    try{
+      const m=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:data.slice(0,12)},key,data.slice(12))));
+      if(!m||typeof m!=="object"||seen.has(m.m))return;
+      seen.add(m.m);if(seen.size>600)seen.delete(seen.values().next().value);
+      onMessage(m);
+    }catch{}
+  }
+  function link(url){
+    const l={ready:false,ws:null,wait:800,heard:0};links.push(l);
+    const open=()=>{
+      if(closed)return;let buf=new Uint8Array(0),ws;
+      const again=()=>{if(l.ws!==ws)return;l.ws=null;l.ready=false;status();setTimeout(open,l.wait);l.wait=Math.min(l.wait*2,8000)};
+      try{ws=l.ws=new WebSocket(url,"mqtt")}catch{return}
+      ws.binaryType="arraybuffer";l.heard=Date.now();
+      ws.onopen=()=>ws.send(packet(16,[...str("MQTT"),4,2,0,60,...str("lc"+[...crypto.getRandomValues(new Uint8Array(9))].map(b=>b.toString(36)).join("").slice(0,18))]));
+      ws.onclose=again;ws.onerror=()=>{try{ws.close()}catch{}};
+      ws.onmessage=e=>{
+        l.heard=Date.now();const add=new Uint8Array(e.data),j=new Uint8Array(buf.length+add.length);j.set(buf);j.set(add,buf.length);buf=j;
+        for(;;){
+          let len=0,mul=1,i=1,more=true;
+          while(more){if(i>=buf.length)return;len+=(buf[i]&127)*mul;mul*=128;more=buf[i++]>127}
+          if(buf.length<i+len)return;
+          const type=buf[0]>>4,qos=buf[0]>>1&3,body=buf.slice(i,i+len);buf=buf.slice(i+len);
+          if(type===2){if(body[1]){ws.close();return}ws.send(packet(130,[0,1,...str(inTopic),0]))}
+          else if(type===9){l.ready=true;l.wait=800;status()}
+          else if(type===3)receive(body.slice(2+(body[0]<<8|body[1])+(qos?2:0)));
+        }
+      };
+    };
+    l.kick=()=>{const w=l.ws;if(w){l.wait=300;l.ws=null;l.ready=false;try{w.onclose=null;w.close()}catch{}open()}};
+    open();
+  }
+  RELAYS.forEach(link);
+  const beat=setInterval(()=>links.forEach(l=>{
+    if(!l.ws)return;
+    if(Date.now()-l.heard>32000){l.kick();status();return}
+    if(l.ready&&Date.now()-(l.pinged||0)>12000){l.pinged=Date.now();l.ws.send(packet(192,[]))}
+  }),4000);
+  return{
+    async send(m){
+      m.m=[...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16)).join("");
+      const iv=crypto.getRandomValues(new Uint8Array(12)),box=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(JSON.stringify(m))));
+      const p=packet(48,[...str(outTopic),...iv,...box]);
+      links.forEach(l=>{if(l.ready&&l.ws.readyState===1)l.ws.send(p)});
+    },
+    refresh(){links.forEach(l=>l.kick())},
+    close(){closed=true;clearInterval(beat);links.forEach(l=>{const w=l.ws;l.ws=null;try{w&&w.close()}catch{}})}
+  };
+}
+
+const $=id=>document.getElementById(id);
+const fmt=n=>(n<0?"-$":"$")+Math.abs(n).toLocaleString("en-US");
+const mem={get(k){try{return localStorage.getItem("buzzerblue."+k)}catch{return null}},set(k,v){try{localStorage.setItem("buzzerblue."+k,v)}catch{}}};
+let pid=mem.get("pid");if(!/^[0-9a-f]{12}$/.test(pid||"")){pid=[...crypto.getRandomValues(new Uint8Array(6))].map(b=>b.toString(16).padStart(2,"0")).join("");mem.set("pid",pid)}
+let net,code="",name="",st=null,rev=0,heard=0,joining=0,member=false,sent=null,box=null,offset=null,best=1e9,up=false,wake,lastMode="";
+const clean=s=>s.toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);
+
+function form(msg){$("play").hidden=true;$("join").hidden=false;$("joinBtn").disabled=false;$("joinBtn").textContent="Join the game";$("err").textContent=msg||"";member=false;joining=0}
+async function join(){
+  joining=Date.now();$("err").textContent="";$("joinBtn").disabled=true;$("joinBtn").textContent="Joining…";
+  mem.set("name",name);mem.set("code",code);
+  if(!window.crypto||!crypto.subtle){form("This browser can't join. Try Safari or Chrome.");return}
+  if(net&&net.code!==code){net.close();net=null;st=null;rev=0;offset=null;best=1e9}
+  if(!net){const c=code,n=await connectRoom(c,"phone",m=>{if(net===n)hear(m)},u=>{if(net===n){up=u;if(u)ask()}});n.code=c;net=n}
+  ask();
+}
+const ask=()=>{if(joining&&net)net.send({t:"j",pid,name})};
+$("form").onsubmit=e=>{e.preventDefault();code=clean($("code").value);name=$("name").value.trim();
+  if(code.length!==6){$("err").textContent="The game code has 6 characters.";return}if(!name)return;keepAwake();join()};
+
+function hear(m){
+  if(m.t==="n"&&m.to===pid&&joining){form(m.why==="full"?"That game is full.":"Someone is already playing as "+name+". Try another name.");return}
+  if(m.t==="o"&&m.to===pid){const now=performance.now(),rtt=now-m.c;if(rtt>=0&&rtt<=best*1.2){best=Math.min(best,rtt);offset=m.h-(m.c+now)/2}return}
+  if(m.t!=="s"||!Array.isArray(m.players)||m.r<=rev)return;
+  rev=m.r;heard=Date.now();st=m;
+  const inGame=m.players.some(p=>p[0]===pid);
+  if(inGame){member=true;joining=0}
+  else if(member){form("You were taken out of the game. You can join again.");return}
+  if(member)draw();
+}
+function draw(){
+  $("join").hidden=true;$("play").hidden=false;
+  const p=st.players.find(x=>x[0]===pid),mine=st.who===pid,out=st.out.includes(pid);
+  $("me").textContent=p[1];$("score").textContent=fmt(p[2]);$("score").className=p[2]<0?"neg":"";
+  const other=st.players.find(x=>x[0]===st.who||x[1]===st.whoName);
+  let head="",sub="",cls="",text="BUZZ";
+  if(sent&&(st.mode!=="buzz"||sent.q!==st.q))sent=null;
+  if(st.mode==="lobby"){head="You're in!";sub="Watch the big screen. The game starts soon."}
+  else if(st.mode==="wait"){head=st.pick===pid?"Your turn to pick":"Watch the big screen";sub=st.pick===pid?"Call out a category and an amount.":""}
+  else if(st.mode==="locked"){head="Get ready…";sub="Buzzers open in a moment."}
+  else if(st.mode==="buzz"){
+    if(out){head="You already guessed";sub="Someone else gets a try."}
+    else if(sent){head="Buzzed!";sub="Checking who was first…";cls="sent"}
+    else{head="Know it?";sub="Tap as fast as you can.";cls="live"}}
+  else if(st.mode==="judge"){if(mine){head="You're up!";sub="Say your answer out loud.";cls="mine";text="GO!"}else{head=(st.whoName||"Someone")+" is answering";sub=out?"":"Be ready in case they're wrong."}}
+  else if(st.mode==="end"){const s=[...st.players].sort((a,b)=>b[2]-a[2]),r=s.findIndex(x=>x[2]===p[2])+1;head=r===1?"You won!":"You finished number "+r;sub="Final score "+fmt(p[2])}
+  const enter=st.mode==="bet"||st.mode==="answer";
+  $("hold").hidden=enter;$("entry").hidden=!enter;
+  if(enter){
+    const bet=st.mode==="bet",max=Math.max(p[2],1000);head=st.cat;sub=bet?"The last clue. How much will you bet?":"The clue is on the big screen.";
+    if(!box||box.mode!==st.mode||box.g!==st.g){box={mode:st.mode,g:st.g,n:0,v:null};const i=$("eInput");i.value="";i.type=bet?"number":"text";i.inputMode=bet?"numeric":"text";i.maxLength=80;$("eGo").textContent=bet?"Lock in my bet":"Lock in my answer"}
+    $("eInput").max=bet?max:"";$("eLabel").textContent=bet?`Your bet, up to ${fmt(max)}`:"Your answer";
+    const got=st.got[pid]||0;if(box.v!==null){sub=got>=box.n?(bet?`Your bet is in: ${fmt(box.v)}. You can still change it.`:"Your answer is in. You can still change it."):"Sending…"}
+    else if(got){box.n=got;sub=bet?"Your bet is already in. You can still change it.":"Your answer is already in. You can still change it."}
+  }else box=null;
+  $("head").textContent=head;$("sub").textContent=sub;const b=$("buzz");b.className=cls;b.textContent=text;b.disabled=cls!=="live";
+  if(st.mode+mine!==lastMode){if(mine&&st.mode==="judge")navigator.vibrate?.([80,60,160]);lastMode=st.mode+mine}
+}
+function press(e){
+  e.preventDefault();if(!st||st.mode!=="buzz"||sent||st.out.includes(pid))return;
+  sent={t:"b",pid,q:st.q,at:offset===null?null:performance.now()+offset,first:Date.now()};navigator.vibrate?.(40);net.send({...sent});draw();keepAwake();
+}
+$("buzz").addEventListener("pointerdown",press);$("buzz").addEventListener("click",press);
+$("entry").onsubmit=e=>{e.preventDefault();if(!box||!st)return;const raw=$("eInput").value.trim();if(!raw)return;
+  const p=st.players.find(x=>x[0]===pid);
+  box.v=box.mode==="bet"?Math.min(Math.max(p[2],1000),Math.max(0,Math.round(+raw||0))):raw.slice(0,80);if(box.mode==="bet")$("eInput").value=box.v;
+  box.n++;$("eInput").blur();sendBox();draw()};
+const sendBox=()=>net.send({t:box.mode==="bet"?"w":"a",pid,g:box.g,n:box.n,v:box.v});
+
+/* keep in step: resend anything unanswered, measure the clock difference, and reconnect after the phone sleeps */
+setInterval(()=>{if(!net)return;if(joining){ask();if(Date.now()-joining>15000){$("err").textContent=up?"No game found with that code. Check that the big screen still shows this code and says \"Ready for phones\".":"Can't connect. Check your internet connection.";$("joinBtn").disabled=false;$("joinBtn").textContent="Try again"}}},2000);
+setInterval(()=>{if(net&&member&&!document.hidden)net.send({t:"p",pid,c:performance.now()})},3000);
+setInterval(()=>{
+  if(!net||!member||!st)return;
+  if(sent&&sent.q===st.q&&st.mode==="buzz")net.send({...sent});
+  if(box&&box.v!==null&&(st.got[pid]||0)<box.n)sendBox();
+  const gap=Date.now()-heard;$("net").textContent=gap>8000?"Reconnecting…":"";
+  if(gap>10000&&!document.hidden){heard=Date.now()-3000;net.refresh()}
+},700);
+async function keepAwake(){try{if(!wake||wake.released)wake=await navigator.wakeLock.request("screen")}catch{}}
+document.addEventListener("visibilitychange",()=>{if(document.hidden||!net)return;keepAwake();if(member&&Date.now()-heard>4000)net.refresh();if(member)net.send({t:"p",pid,c:performance.now()})});
+window.addEventListener("hashchange",()=>location.reload());
+
+code=clean(location.hash.slice(1));name=mem.get("name")||"";$("code").value=code||"";$("name").value=name;$("join").hidden=false;
+/* coming back to the same game after a refresh: go straight in */
+if(code&&code===mem.get("code")&&name)join();else if(code)$("name").focus();
+</script>
+</body>
+</html>
