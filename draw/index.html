@@ -328,7 +328,7 @@ $("next").onclick=()=>{tapped=st.rv.k;net.send({t:"g",pid,k:tapped});draw();setT
 function ballot(){
   const n=st.aws.length,i=Math.min(work.vi||0,n-1),[key,title,q]=st.aws[i],box=$("votes"),k=st.k+"."+i+"."+work.votes[key];if(box.dataset.k===k)return;box.dataset.k=k;
   $("vNum").textContent=n>1?`Vote ${i+1} of ${n}: ${title}`:`Vote for the ${title}`;$("vAsk").textContent=q||title;$("vBack").hidden=!i;box.scrollTop=0;
-  const list=key==="d"?st.books:st.pl.filter(p=>p[2]&&p[0]!==pid);
+  const list=key!=="a"?st.books:st.pl.filter(p=>p[2]&&p[0]!==pid);
   box.replaceChildren(...list.map(([v,label,more])=>{const b=el("button",label,"opt");b.type="button";if(typeof more==="string")b.append(el("small",more));b.setAttribute("aria-pressed",work.votes[key]===v);
     b.onclick=()=>{work.votes={...work.votes,[key]:v};buzz(30);if(i<n-1){work.vi=i+1;keep();draw()}else submit(true)};return b}));
 }
